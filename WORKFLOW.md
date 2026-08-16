@@ -1,80 +1,59 @@
-# WORKFLOW.md — Vague vs. Precise Prompting (Next.js)
+# WORKFLOW.md — Vague vs. Precise Prompting
 
-**Feature:** user settings form (name, email, notification frequency) with
-validation — Next.js App Router page + API route, matching the likely
-capstone stack.
+**Feature:** a settings form (name, email, notification frequency) with
+validation, built as a Next.js page + API route.
 
 ## The two prompts
 
 - **Round 1 (vague):** "Build a settings form with validation." One
-  sentence, no file references, no constraints, no verification step.
-- **Round 2 (precise):** referenced the scaffold directly, specified exact
-  validation rules (name required/trimmed/≤50 chars, email matched against
-  a real pattern, frequency restricted to an enum), required validation
-  logic in its own framework-agnostic module so it's unit-testable without
-  a React test harness, required accessible label/`aria-*` markup and a
-  live error region, and ended with "write it, then write tests for the
-  validation module, run them, and run `next build` before you're done."
+  sentence, nothing else — no mention of the existing files, no rules for
+  what counts as valid, no request to test anything.
+- **Round 2 (precise):** told exactly what "valid" means for each field
+  (name required and trimmed, real email format, frequency limited to
+  daily/weekly/never), asked for the validation logic to live in its own
+  file so it could be tested on its own, asked for labels and error
+  messages tied to the right input for accessibility, and finished with
+  "write it, then write tests for the validation and run them before
+  calling it done."
 
-## What actually differs (`git diff round1-vague round2-precise --stat`)
+## What I actually tested
 
-```
-app/api/settings/route.js | 20 ++++++++---
-app/page.js               | 88 ++++++++++++++++++++++++++++++++++---------
-lib/validate.js           | 38 ++++++++++++++++++++
-test/validate.test.js     | 52 ++++++++++++++++++++++++++++
-4 files changed, 177 insertions(+), 21 deletions(-)
-```
+I ran both versions locally (`npm run dev`) and tried the same two things
+on each: submitting the form completely empty, and submitting a name that
+was just spaces with a valid email and frequency picked.
 
-Round 1 has zero test files and zero validation logic outside a single `if`
-condition inside the route handler. Round 2 pulls validation into its own
-module and adds an 8-case test suite.
+**Empty submit:**
+Round 1 shows one line at the top — "Error, please fill out the form
+correctly" — no matter which field is actually missing. It doesn't say
+whether it's the name, the email, or the frequency that's wrong, so you'd
+have to guess. Round 2 shows the specific problem next to the specific
+field, e.g. "Name is required." right under the Name box.
 
-## Correctness
-
-Round 1's check is `body.name.length > 0 && body.email.includes("@") &&
-body.frequency`. I hit its API route directly with three requests:
-
-- **POST with no `name` field** → round 1's route throws
-  `TypeError: Cannot read properties of undefined (reading 'length')` and
-  returns an unhandled 500. Round 2 returns a clean 400 with
-  `{"errors":{"name":"Name is required."}}`.
-- **`name: "   "` (whitespace only)** → round 1 returns `{"success":true}`.
-  Round 2 trims first and correctly rejects it as empty.
-- **Malformed JSON body** (not valid JSON at all) → round 1 doesn't even
-  wrap `request.json()` in a try/catch, so it 500s. Round 2 catches the
-  parse failure and returns a 400 with a form-level error. I didn't
-  originally ask for this case in the prompt — round 2 handled it anyway
-  because "validate the request body" as a stated constraint covered a case
-  I hadn't explicitly enumerated, which round 1's absence of any constraint
-  obviously couldn't.
-
-These are the two concrete AI mistakes I caught by hitting the route with
-curl rather than just clicking through the browser form once.
+**Whitespace-only name (the bug I caught):**
+This is the one that actually surprised me. In round 1, typing just a few
+spaces into Name, then a real email and a frequency, and hitting Save,
+returns **"Settings saved!"** — it treats the spaces as a valid name. I
+have a screenshot of this. The reason is round 1's check is just
+`name.length > 0`, and spaces count toward length even though there's
+nothing meaningful there. Round 2 trims the input before checking it's
+non-empty, so the same input correctly gets rejected with "Name is
+required." I have a screenshot of that too, run right after, same input.
 
 ## Accessibility
 
-Round 1's inputs have no `<label>` at all — a screen reader announces "edit
-text" with no name, and there's no error feedback beyond a generic message
-string. Round 2 pairs every input with `<label htmlFor>`, sets
-`aria-invalid` and `aria-describedby` pointing at the specific error
-message, and marks the success message with `role="status"` and errors with
-`role="alert"` so both are announced automatically.
-
-## Edge cases handled only in round 2
-
-Name length cap (51+ chars rejected), unknown `frequency` values rejected,
-malformed JSON body handled without a 500, and field-level errors returned
-from the API so the form can show exactly which field failed instead of one
-generic message.
+Round 1's inputs have no real `<label>` tied to them — just plain text
+next to the box. Round 2 uses `<label htmlFor>` matched to each input's
+`id`, plus `aria-invalid` and `aria-describedby` so a screen reader would
+actually announce which field has a problem, not just that "something" is
+wrong.
 
 ## Review effort
 
-Round 1 took under a minute to generate and looked plausible in the
-browser — I only found its three real bugs by curling the API route
-directly with edge-case payloads afterward. Round 2 took longer to prompt
-(writing out the rules, the module-separation requirement, and the
-verification step), but `next build` and the test suite both ran clean
-before I touched a browser, and the crash cases were caught by the tests
-rather than by me guessing what to try. Net: round 2 was slower to prompt,
-faster to trust.
+Round 1 was quick to generate and looked fine until I actually tried
+breaking it — I only found both bugs by testing empty and whitespace input
+myself, not by reading the code. Round 2 took longer to prompt because I
+had to write out the actual rules, but the tests (8/8 passing, ran with
+`npm test`) caught the missing-field crash before I even opened the
+browser. Prompting round 2 felt slower, but I trusted the result without
+having to hunt for bugs myself afterward — round 1 needed just as much of
+my own time, spent testing and finding what was broken.
